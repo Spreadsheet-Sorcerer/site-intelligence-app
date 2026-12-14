@@ -160,7 +160,6 @@ const SCOPE = [
   { area:"Foundations", item:"Strip foundations",    m3:42.1,   mpa:"25 MPa/F-2"  },
   { area:"Foundations", item:"Columns",              m3:36.1,   mpa:"40 MPa/N-CF" },
   { area:"Foundations", item:"Interior walls",       m3:128.0,  mpa:"25 MPa/F-2"  },
-  { area:"Foundations", item:"Slabs",                m3:276.9,  mpa:"25 MPa/N-CF" },
   { area:"P2",          item:"Wall",                 m3:239.6,  mpa:"25 MPa/N-CF" },
   { area:"P2",          item:"Columns",              m3:29.9,   mpa:"40 MPa/N-CF" },
   { area:"P2",          item:"Slabs",                m3:495.5,  mpa:"35 MPa/N-CF" },
@@ -986,18 +985,26 @@ function inferredTicketUse(ticket) {
 // under the request-body limit.
 const MAX_API_FILE_BYTES = 3 * 1024 * 1024;
 const AREAS = [...new Set(SCOPE.map(r => r.area))];
-// Free-standing shear walls are specified at 35 MPa. Walls that are cast
-// integrally with the foundation wall remain coded as "Wall" and keep the
-// area's existing wall specification (25 MPa where applicable).
-const SHEAR_WALL_ITEM = "Shear Wall";
-const INTEGRAL_COLUMN_ITEM = "Column - Integral with Foundation Wall";
-const SHEAR_WALL_AREAS = [...new Set(SCOPE.filter(r => r.item === "Wall").map(r => r.area))];
-const INTEGRAL_COLUMN_AREAS = ["Foundations", "P2", "P1", "Level 1"];
-const ITEMS = [...new Set([...SCOPE.map(r => r.item).filter(Boolean), SHEAR_WALL_ITEM, INTEGRAL_COLUMN_ITEM])];
+// Drawing-specific elements retain their own mix specs and roll up to the
+// existing planned allowance for the selected area.
+const FOUNDATION_WALL_AREAS = ["Foundations", "P2", "P1", "Level 1"];
+const SHEAR_WALL_AREAS = SCOPE.filter(row => row.item === "Wall").map(row => row.area);
+const DRAWING_ELEMENTS = {
+  "Shear Wall": { areas: SHEAR_WALL_AREAS, scopeItem: "Wall", mpa: "35 MPa/N-CF" },
+  "Foundation Wall / Frost Wall": { areas: FOUNDATION_WALL_AREAS, scopeItem: "Wall", mpa: "25 MPa/F-2" },
+  "Shear Wall - Integral with Foundation Wall": { areas: FOUNDATION_WALL_AREAS, scopeItem: "Wall", mpa: "25 MPa/F-2" },
+  "Column - Integral with Foundation Wall": { areas: FOUNDATION_WALL_AREAS, scopeItem: "Columns", mpa: "25 MPa/F-2" },
+};
+const ITEMS = [...new Set([...SCOPE.map(row => row.item), ...Object.keys(DRAWING_ELEMENTS)])];
 const MPA_SPEC = {};
-SCOPE.forEach(r => { if (r.area && r.item) MPA_SPEC[`${r.area}|||${r.item}`] = r.mpa; });
-SHEAR_WALL_AREAS.forEach(area => { MPA_SPEC[`${area}|||${SHEAR_WALL_ITEM}`] = "35 MPa/N-CF"; });
-INTEGRAL_COLUMN_AREAS.forEach(area => { MPA_SPEC[`${area}|||${INTEGRAL_COLUMN_ITEM}`] = "25 MPa/F-2"; });
+SCOPE.forEach(row => { MPA_SPEC[`${row.area}|||${row.item}`] = row.mpa; });
+Object.entries(DRAWING_ELEMENTS).forEach(([item, definition]) => {
+  definition.areas.forEach(area => { MPA_SPEC[`${area}|||${item}`] = definition.mpa; });
+});
+
+function ticketScopeItem(item) {
+  return DRAWING_ELEMENTS[item]?.scopeItem || item || "";
+}
 
 function parseMpaNum(str) {
   if (!str) return null;
@@ -2717,6 +2724,10 @@ CRITICAL FIELD EXTRACTION RULES — read carefully:
 4A. location: Treat the printed WORK TYPE as authoritative when it clearly
 names a project location. In particular, "CRANE BASE" means area "Crane Base"
 and item "Pad footings"; "MUD SLAB" means area "Mud Slabs" and item "Slabs".
+When the printed location identifies a foundation or frost wall, use
+"Foundation Wall / Frost Wall". For a shear wall explicitly identified as
+integral with a foundation wall, use "Shear Wall - Integral with Foundation Wall".
+Choose the area from the printed level when known. Do not infer wall type from MPa.
 
 4B. ticket_use: choose exactly one of "structural", "pump_priming_grout", or
 "misc_non_structural". Use "pump_priming_grout" when the delivered product is
@@ -2780,8 +2791,8 @@ Return ONLY valid JSON (no markdown):
     // Build poured map from ALL tickets including pending batch
     const poured = {};
     currentTickets.forEach(t => {
-      if (!t.area || !t.item) return;
-      const key = `${t.area}|||${t.item}`;
+      if (!isStructuralTicket(t) || !t.area || !t.item) return;
+      const key = `${t.area}|||${ticketScopeItem(t.item)}`;
       poured[key] = (poured[key] || 0) + (parseFloat(t.volume_m3) || 0);
     });
     // Walk SCOPE in order — first line where MPa matches AND still has capacity
@@ -3161,7 +3172,7 @@ Return ONLY valid JSON, no markdown:
   structuralTickets.forEach(t=>{
     // Special drawing-based labels retain their own MPa validation while their
     // volume rolls into the corresponding base scope allowance.
-    const scopeItem=t.item===SHEAR_WALL_ITEM?"Wall":t.item===INTEGRAL_COLUMN_ITEM?"Columns":(t.item||"");
+    const scopeItem=ticketScopeItem(t.item);
     const key=`${t.area||"Unknown"}|||${scopeItem}`;
     pouredMap[key]=(pouredMap[key]||0)+(parseFloat(t.volume_m3)||0);
   });
@@ -3756,12 +3767,12 @@ Screenshot attached: Yes / No`}</pre>
 
                         {mismatch&&(
                           <div style={{marginTop:10,background:"#450a0a",border:`1px solid ${C.red}`,borderRadius:8,padding:"9px 14px",fontSize:13,color:"#fca5a5",fontWeight:600}}>
-                            ⚠ MPa mismatch — ticket says <b>{mismatch.ticketMpa}</b> but spec requires <b>{mismatch.specMpa}</b> — verify before pouring
+                            ⚠ MPa mismatch — ticket says <b>{mismatch.ticketMpa}</b> but spec requires <b>{mismatch.specMpa}</b> — verify against the drawing and mix record
                           </div>
                         )}
-                        {specMpa&&!mismatch&&(
+                        {specMpa&&parseMpaNum(t.mix_design)&&!mismatch&&(
                           <div style={{marginTop:10,background:"#052e16",border:`1px solid ${C.green}44`,borderRadius:8,padding:"9px 14px",fontSize:13,color:"#86efac",fontWeight:600}}>
-                            ✓ Ticket strength meets or exceeds spec
+                            ✓ Ticket strength meets or exceeds spec. Verify exposure class against the approved mix.
                           </div>
                         )}
                         {!isStructuralTicket(t)&&(
@@ -4474,7 +4485,7 @@ Screenshot attached: Yes / No`}</pre>
             {INPUT("mix_design","Mix Design / Strength (e.g. 35 MPa)")}{INPUT("volume_m3","Volume (m³)","number")}{INPUT("volume_yd3","Volume (yd³)","number")}
             {isStructuralTicket(manual)&&<>{INPUT("area","Area","text",AREAS)}{INPUT("item","Element Type","text",ITEMS)}</>}{INPUT("invoice_number","Invoice #")}{INPUT("notes","Notes")}
             {!isStructuralTicket(manual)&&<div style={{background:C.teal+"12",border:`1px solid ${C.teal}55`,borderRadius:8,padding:"10px 14px",marginBottom:12,fontSize:13,color:"#99f6e4"}}>This material will stay in the ticket log and invoice reconciliation, but it will not change structural poured or remaining quantities.</div>}
-            {manual.area&&manual.item&&manual.mix_design&&(()=>{ const preview=checkMpaMismatch({area:manual.area,item:manual.item,mix_design:manual.mix_design}); const spec=MPA_SPEC[`${manual.area}|||${manual.item}`]; if(preview) return(<div style={{background:"#450a0a",border:`1px solid ${C.red}`,borderRadius:8,padding:"10px 14px",marginBottom:12,fontSize:13,color:"#fca5a5"}}>⚠ MPa mismatch — you entered <b>{preview.ticketMpa}</b> but this element requires <b>{preview.specMpa}</b></div>); if(spec) return(<div style={{background:"#052e16",border:`1px solid ${C.green}44`,borderRadius:8,padding:"10px 14px",marginBottom:12,fontSize:13,color:"#86efac"}}>✓ Ticket strength meets or exceeds spec ({spec})</div>); return null; })()}
+            {manual.area&&manual.item&&manual.mix_design&&(()=>{ const preview=checkMpaMismatch({area:manual.area,item:manual.item,mix_design:manual.mix_design}); const spec=MPA_SPEC[`${manual.area}|||${manual.item}`]; if(preview) return(<div style={{background:"#450a0a",border:`1px solid ${C.red}`,borderRadius:8,padding:"10px 14px",marginBottom:12,fontSize:13,color:"#fca5a5"}}>⚠ MPa mismatch — you entered <b>{preview.ticketMpa}</b> but this element requires <b>{preview.specMpa}</b></div>); if(spec&&parseMpaNum(manual.mix_design)) return(<div style={{background:"#052e16",border:`1px solid ${C.green}44`,borderRadius:8,padding:"10px 14px",marginBottom:12,fontSize:13,color:"#86efac"}}>✓ Ticket strength meets or exceeds spec ({spec}). Verify exposure class against the approved mix.</div>); return null; })()}
             <div style={{display:"flex",gap:10,marginTop:18}}><button onClick={addManual} style={{background:C.accent,color:"#fff",border:"none",borderRadius:9,padding:"11px 0",fontWeight:800,cursor:"pointer",flex:1}}>Add Ticket</button><button onClick={()=>setManualOpen(false)} style={{background:C.bg,color:C.muted,border:`1px solid ${C.border}`,borderRadius:9,padding:"11px 18px",fontWeight:700,cursor:"pointer"}}>Cancel</button></div>
           </div>
         </div>
