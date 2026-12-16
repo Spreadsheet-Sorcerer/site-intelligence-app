@@ -2582,6 +2582,7 @@ function ConcreteModule({ onBack }) {
   const [expandedInvoiceDates, setExpandedInvoiceDates] = useState({});
   const [testDrag, setTestDrag] = useState(false);
   const [storageReady, setStorageReady] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saveStatus, setSaveStatus] = useState("loading");
   const [ticketSearch, setTicketSearch] = useState("");
   const [invoiceSearch, setInvoiceSearch] = useState("");
@@ -2598,8 +2599,9 @@ function ConcreteModule({ onBack }) {
     async function loadConcreteData(){
       for(let attempt=0;attempt<3;attempt++){
         const saved=await storageGet("concrete-data");
-        if(saved!==null){
-          if(cancelled)return;
+        if(cancelled)return;
+        if(Array.isArray(saved?.tickets) &&
+          [saved.invoices, saved.tests, saved.deletedRecords].every(records => records == null || Array.isArray(records))){
           const locationMigration = migrateConcreteTicketsV17(saved?.tickets || []);
           const foundationMigration = migrateFoundationScopeV195(locationMigration.tickets);
           const pumpMigration = migratePumpSlipAuthority(foundationMigration.tickets);
@@ -2611,6 +2613,7 @@ function ConcreteModule({ onBack }) {
             const migrationSaved = await storageSet("concrete-data", { ...saved, tickets:pumpMigration.tickets });
             if(!migrationSaved) console.error("concrete ticket migration could not be saved");
           }
+          if(cancelled)return;
           skipInitialSaveRef.current=true;
           setStorageReady(true);
           setSaveStatus("saved");
@@ -2620,12 +2623,11 @@ function ConcreteModule({ onBack }) {
       }
       if(!cancelled){
         setSaveStatus("error");
-        showToast("Could not load saved data. Nothing was overwritten—please refresh and try again.","err");
       }
     }
     loadConcreteData();
     return()=>{cancelled=true;};
-  }, []);
+  }, [loadAttempt]);
 
   useEffect(() => {
     if (!storageReady) return;
@@ -3525,6 +3527,27 @@ Return ONLY valid JSON, no markdown:
         <button onClick={onClose} style={{background:C.bg,color:C.muted,border:`1px solid ${C.border}`,borderRadius:9,padding:"10px 20px",fontWeight:700,cursor:"pointer",width:"100%"}}>Close</button>
       </div>
     </div>);
+  }
+
+  if (!storageReady) {
+    const loadFailed = saveStatus === "error";
+    return (
+      <main style={{minHeight:"100vh",background:C.bg,color:C.text,fontFamily:"'DM Sans','Segoe UI',sans-serif",padding:24}}>
+        <button type="button" onClick={onBack} style={{background:C.card,color:C.text,border:`1px solid ${C.border}`,borderRadius:8,padding:"8px 14px",cursor:"pointer"}}>← Back</button>
+        <section style={{maxWidth:480,margin:"64px auto",padding:24,background:C.card,border:`1px solid ${C.border}`,borderRadius:14}}>
+          <h1 style={{fontSize:22,marginTop:0}}>Concrete Tracker</h1>
+          <p role={loadFailed ? "alert" : "status"} style={{color:loadFailed ? C.red : C.text}}>
+            {loadFailed ? "Couldn’t load saved records." : "Loading saved records…"}
+          </p>
+          {loadFailed && (
+            <button type="button" onClick={()=>{
+              setSaveStatus("loading");
+              setLoadAttempt(attempt => attempt + 1);
+            }} style={{background:C.card,color:C.text,border:`1px solid ${C.blue}`,borderRadius:8,padding:"8px 14px",fontWeight:700,cursor:"pointer"}}>Retry</button>
+          )}
+        </section>
+      </main>
+    );
   }
 
   return(
