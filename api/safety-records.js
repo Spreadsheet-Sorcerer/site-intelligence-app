@@ -1,3 +1,4 @@
+import {canonicalTrade} from '../src/trades.js';
 import {createHmac} from 'node:crypto';
 // v21.0: separate, protected safety records. QR/public access intentionally not enabled.
 import { timingSafeEqual } from 'node:crypto';
@@ -85,7 +86,7 @@ for(const entry of payload.orientations){const previous=old.get(String(entry.id)
 // Ticket approvals are manager-only and must use the dedicated review action.
 const oldWorkers=new Map((record.payload?.workers||[]).map(w=>[String(w.id),w]));
 for(const previous of oldWorkers.values())if(!payload.workers.some(w=>String(w.id)===String(previous.id)))return res.status(403).json({error:'Use the safety-manager Delete Worker button to remove a worker'});
-for(const w of payload.workers){const oldWorker=oldWorkers.get(String(w.id));const oldTickets=new Map((oldWorker?.tickets||[]).map(t=>[String(t.id),t]));for(const t of w.tickets||[]){const before=oldTickets.get(String(t.id));if(t.status==='verified'&&(!before||before.status!=='verified'))return res.status(403).json({error:'Use manager certificate verification to approve tickets'});if(before?.status==='verified'&&JSON.stringify(before)!==JSON.stringify(t))return res.status(403).json({error:'Verified tickets cannot be changed by an ordinary save'});}}
+for(const w of payload.workers){const oldWorker=oldWorkers.get(String(w.id));if(!oldWorker||w.trade!==oldWorker.trade){const canonical=canonicalTrade(w.trade);if(!canonical)return res.status(400).json({error:'Choose a trade from the approved list'});w.trade=canonical;}const oldTickets=new Map((oldWorker?.tickets||[]).map(t=>[String(t.id),t]));for(const t of w.tickets||[]){const before=oldTickets.get(String(t.id));if(t.status==='verified'&&(!before||before.status!=='verified'))return res.status(403).json({error:'Use manager certificate verification to approve tickets'});if(before?.status==='verified'&&JSON.stringify(before)!==JSON.stringify(t))return res.status(403).json({error:'Verified tickets cannot be changed by an ordinary save'});}}
 // Protect approved records from being removed by ordinary staff.
 for(const p of old.values())if(p.approval_status==='approved'&&!payload.orientations.some(o=>String(o.id)===String(p.id)))return res.status(403).json({error:'Approved orientations cannot be deleted'});
 next={workers:payload.workers,orientations:payload.orientations};
