@@ -1,4 +1,4 @@
-import {canonicalTrade} from '../src/trades.js';
+import {canonicalTrade, canonicalCompany} from '../src/trades.js';
 // v21.1 PREVIEW-ONLY worker self-service intake. No staff data is returned.
 // Production requires identity verification, abuse throttling, separate private file storage and security review.
 import {createHmac, randomUUID, timingSafeEqual} from 'node:crypto';
@@ -66,7 +66,7 @@ function bad(res,message,status=400){return res.status(status).json({error:messa
 export default async function handler(req,res){res.setHeader('Cache-Control','no-store');if(process.env.ENABLE_PUBLIC_WORKER_PORTAL!=='true')return res.status(503).json({error:'Worker intake is not enabled yet. Contact Southwest safety staff.'});if(req.method!=='POST')return bad(res,'POST required',405);if(!secret()||secret().length<32)return bad(res,'Worker portal is not configured',503);
  try{const body=req.body||{},action=body.action;
  if(action==='register'){
- const name=normalizeIdentity(body.name),company=normalizeIdentity(body.company),trade=canonicalTrade(body.trade),occupation=txt(body.occupation),consent=body.consent===true;
+ const name=normalizeIdentity(body.name),company=canonicalCompany(normalizeIdentity(body.company)),trade=canonicalTrade(body.trade),occupation=txt(body.occupation),consent=body.consent===true;
  if(!name||!company||!trade||!consent)return bad(res,'Name, company, a listed trade and acknowledgement are required');
  const email=txt(body.email,254).trim().toLowerCase();if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return bad(res,'Please enter a valid email address or leave it blank');
  const emergency_contact_name=txt(body.emergency_contact_name,140),emergency_contact_phone=txt(body.emergency_contact_phone,40);
