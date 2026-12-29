@@ -69,3 +69,12 @@ export function searchTrades(query='',lang='en') {
  }).filter(x=>x.rank<2);
  return ranked.sort((a,b)=>a.rank-b.rank||(a.trade==='Other'?1:b.trade==='Other'?-1:a.trade==='General Contractor'?-1:b.trade==='General Contractor'?1:tradeLabel(a.trade,lang).localeCompare(tradeLabel(b.trade,lang),lang))).map(x=>x.trade);
 }
+
+// Company aliases are explicit, not fuzzy matches. Unknown employers stay editable/free text.
+export function canonicalCompany(value) {
+ const clean=String(value??'').trim().replace(/\s+/g,' ');
+ const lookup=clean.toLowerCase().replace(/[.,;:]+$/,'').trim();
+ return ['southwest','southwest properties'].includes(lookup)?'Southwest Properties':clean;
+}
+export function companyKey(value) { return canonicalCompany(value).toLocaleLowerCase('en-CA'); }
+export function companyLabel(value) { return canonicalCompany(value)||'Unassigned'; }
